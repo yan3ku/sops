@@ -255,10 +255,21 @@ Return plist (:exit-status N :stdout STR :stderr STR)."
                                   args))
                  :connection-type 'pipe
                  :filter filter
-                 :sentinel (lambda (_p _event) (setq done t))))
+                 :sentinel (lambda (p event)
+                             (when (memq (process-status p) '(exit signal))
+                               (setq done t)))))
           (set-process-coding-system proc 'utf-8-unix 'utf-8-unix)
-          (while (not done)
-            (accept-process-output proc 0.1))
+          (let ((start-time (float-time)))
+            (cl-flet ((elpased  ()
+                        (- (float-time) start-time)))
+              (while (and (process-live-p proc)
+                          (< (elpased) sops-timeout))
+                (accept-process-output proc 0.1))
+              (accept-process-output proc 0.1)
+              (when (process-live-p proc)
+                (kill-process proc)
+                (let ((err-str (with-current-buffer stderr-buf (buffer-string))))
+                  (error "sops timed out after %g seconds. Stderr: %s" sops-timeout err-str)))))
           (list :exit-status (process-exit-status proc)
                 :stdout (with-current-buffer stdout-buf (buffer-string))
                 :stderr (with-current-buffer stderr-buf (buffer-string))))
@@ -331,6 +342,11 @@ displayed buffer."
       (local-set-key (kbd "q") #'quit-window))
     (display-buffer buf)
     buf))
+
+(defcustom sops-timeout 3
+  "Timeout in seconds for sops process execution after which error is returned."
+  :type 'number
+  :group 'sops)
 
 (defcustom sops-extra-decrypt-args nil
   "Additional arguments to sops on decrypt.
